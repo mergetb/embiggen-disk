@@ -1,9 +1,8 @@
-module github.com/google/embiggen-disk
+module github.com/bradfitz/embiggen-disk
 
-go 1.14
+go 1.15
 
 require (
 	github.com/u-root/u-root v0.0.0-20180806213625-12f9029297cf
-	golang.org/x/mod v0.2.0
-	golang.org/x/sys v0.0.0-20190412213103-97732733099d
+	golang.org/x/sys v0.0.0-20201112073958-5cba982894dd
 )
