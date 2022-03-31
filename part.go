@@ -80,15 +80,12 @@ func (p partitionResizer) State() (string, error) {
 func (p partitionResizer) DepResizer() (Resizer, error) { return nil, nil }
 
 func (p partitionResizer) Resize() error {
-	vlogf("Resizing partition %q ...", string(p))
 	partDev := string(p)
 	diskDev := diskDev(partDev)
-	vlogf("Getting partition table for %q ...", diskDev)
 	pt := getPartitionTable(diskDev)
 	if len(pt.parts) == 0 {
 		log.Fatalf("device %q has no partitions", diskDev)
 	}
-	vlogf("Device %q has %d partitions.", diskDev, len(pt.parts))
 	var isGPT bool
 	switch t := pt.Meta("label"); t {
 	case "dos":

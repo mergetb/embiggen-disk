@@ -72,7 +72,6 @@ func (e fsResizer) DepResizer() (Resizer, error) {
 		strings.HasPrefix(dev, "/dev/mmcblk") ||
 		strings.HasPrefix(dev, "/dev/nvme")) &&
 		devEndsInNumber(dev) {
-		vlogf("fsResizer.DepResizer: returning partitionResizer(%q)", dev)
 		return partitionResizer(dev), nil
 	}
 	if strings.HasPrefix(dev, "/dev/mapper") ||
