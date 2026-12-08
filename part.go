@@ -113,11 +113,10 @@ func (p partitionResizer) Resize() error {
 		return fmt.Errorf("unsupported partition table type %q on %s", t, diskDev)
 	}
 
-	part, ok := pt.lastNonZeroPartition()
-	if !ok {
-		return fmt.Errorf("no non-zero partition found on %s", diskDev)
+	part, err := pt.partitionToResize(partDev)
+	if err != nil {
+		return err
 	}
-	partDev = part.dev
 	lastType := part.Type()
 
 	if isGPT {
@@ -180,6 +179,11 @@ func (p partitionResizer) Resize() error {
 		return nil
 	}
 
+	pno, err := readInt64File(fmt.Sprintf("/sys/class/block/%s/partition", filepath.Base(partDev)))
+	if err != nil {
+		return fmt.Errorf("reading partition number for %s: %v", partDev, err)
+	}
+
 	if Verbose {
 		fmt.Println("Setting new partition table...")
 	}
@@ -198,13 +202,13 @@ func (p partitionResizer) Resize() error {
 	}
 
 	// Tell the kernel.
-	if err := updateKernelPartition(diskDev, part); err != nil {
+	if err := updateKernelPartition(diskDev, part, int32(pno)); err != nil {
 		return fmt.Errorf("updating kernel of %s partition change: %v", partDev, err)
 	}
 	return nil
 }
 
-func updateKernelPartition(diskDev string, part sfdiskLine) error {
+func updateKernelPartition(diskDev string, part sfdiskLine, pno int32) error {
 	devf, err := os.Open(diskDev)
 	if err != nil {
 		return err
@@ -215,7 +219,7 @@ func updateKernelPartition(diskDev string, part sfdiskLine) error {
 		Data: (*byte)(unsafe.Pointer(&unix.BlkpgPartition{
 			Start:  part.Start() * 512,
 			Length: part.Size() * 512,
-			Pno:    int32(part.pno),
+			Pno:    pno,
 		})),
 	}
 
@@ -267,23 +271,36 @@ func (pt *partitionTable) Write(w io.Writer) error {
 	return err
 }
 
-func (pt *partitionTable) lastNonZeroPartition() (part sfdiskLine, ok bool) {
-	for i := len(pt.parts) - 1; i >= 0; i-- {
-		part = pt.parts[i]
+func (pt *partitionTable) partitionToResize(dev string) (sfdiskLine, error) {
+	var target sfdiskLine
+	var lastEnd int64
+	for _, part := range pt.parts {
 		if part.Type() == "0" && part.Start() == 0 && part.Size() == 0 {
 			// Skip useless partitions.
 			// See https://github.com/google/embiggen-disk/issues/6#issuecomment-429055087
 			continue
 		}
-		return part, true
+		if part.dev == dev {
+			target = part
+		}
+		if end := part.Start() + part.Size(); end > lastEnd {
+			lastEnd = end
+		}
 	}
-	return
+	if target.dev == "" {
+		return sfdiskLine{}, fmt.Errorf("partition %s not found in partition table", dev)
+	}
+	// sfdisk lists partitions by number, while growth needs the space after
+	// the partition's end on disk.
+	if target.Start()+target.Size() < lastEnd {
+		return sfdiskLine{}, fmt.Errorf("partition %s is not physically last on disk", dev)
+	}
+	return target, nil
 }
 
 type sfdiskLine struct {
 	dev  string   // "/dev/sda1"
 	attr []string // key=value or key ("type=83", "bootable", "size=497664")
-	pno  int      //partition number
 }
 
 func (sl sfdiskLine) String() string {
@@ -356,7 +373,6 @@ func getPartitionTable(dev string) *partitionTable {
 		log.Fatalf("running sfdisk -f %s: %v, %s", dev, err, out)
 	}
 	lines := strings.Split(string(out), "\n")
-	var pno int
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if len(line) == 0 {
@@ -379,8 +395,7 @@ func getPartitionTable(dev string) *partitionTable {
 			}
 			dev := strings.TrimSpace(f[0])
 			rest := strings.TrimSpace(f[1])
-			pno++
-			part := sfdiskLine{dev: dev, pno: pno}
+			part := sfdiskLine{dev: dev}
 			for _, attr := range strings.Split(rest, ",") {
 				attr = strings.TrimSpace(attr)
 				attr = eqRx.ReplaceAllString(attr, "=")
